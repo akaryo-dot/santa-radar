@@ -1,0 +1,952 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>🎄 サンタのお宝探索レーダー</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@600;800;900&family=M+PLUS+Rounded+1c:wght@500;700;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      font-family: 'M PLUS Rounded 1c', 'Inter', sans-serif;
+      background: radial-gradient(circle at 50% 10%, #0f2942 0%, #071324 100%);
+      color: #f8fafc;
+      margin: 0;
+      padding: 16px 14px 48px;
+      min-height: 100vh;
+      user-select: none;
+      transition: background 0.5s ease, color 0.4s ease;
+      overflow-x: hidden;
+    }
+
+    /* 距離に応じた背景ステージ */
+    body.stage-warm {
+      background: radial-gradient(circle at 50% 15%, #3b1d54 0%, #160a24 100%);
+    }
+    body.stage-hot {
+      background: radial-gradient(circle at 50% 15%, #7f1d1d 0%, #2b0606 100%);
+    }
+    body.stage-arrived {
+      background: radial-gradient(circle at 50% 15%, #fde047 0%, #d97706 100%);
+      color: #1e1b4b;
+    }
+
+    /* 雪のアニメーション */
+    @keyframes snowfall {
+      0% { transform: translateY(-10vh) translateX(0); opacity: 0.85; }
+      50% { transform: translateY(50vh) translateX(12px); }
+      100% { transform: translateY(105vh) translateX(-8px); opacity: 0.2; }
+    }
+    .snowflake {
+      position: fixed;
+      top: -12px;
+      color: #ffffff;
+      pointer-events: none;
+      z-index: 0;
+      animation: snowfall linear infinite;
+    }
+
+    /* レーダー波紋 */
+    @keyframes radar-pulse {
+      0% { transform: scale(0.25); opacity: 0.85; }
+      100% { transform: scale(1.03); opacity: 0; }
+    }
+    .radar-ring {
+      position: absolute;
+      inset: 0;
+      border-radius: 9999px;
+      border: 2px solid currentColor;
+      animation: radar-pulse 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+      pointer-events: none;
+    }
+    .radar-ring.delay-1 {
+      animation-delay: 1.1s;
+    }
+
+    /* コンパス矢印回転 */
+    #arrow {
+      transition: transform 0.15s cubic-bezier(0.25, 0.8, 0.25, 1);
+      transform-origin: 50% 50%;
+    }
+
+    /* 到着時の脈動ボタン */
+    @keyframes pulse-btn {
+      0%, 100% { transform: scale(1); }
+      50% { transform: scale(1.04); }
+    }
+    .animate-pulse-btn {
+      animation: pulse-btn 1.1s ease-in-out infinite;
+    }
+
+    /* 紙吹雪 */
+    @keyframes confetti-fall {
+      0% { transform: translateY(-20px) rotate(0deg); opacity: 1; }
+      100% { transform: translateY(105vh) rotate(720deg); opacity: 0; }
+    }
+    .confetti-piece {
+      position: fixed;
+      top: -12px;
+      width: 10px;
+      height: 16px;
+      z-index: 120;
+      pointer-events: none;
+      animation: confetti-fall linear forwards;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 雪パーティクル用 -->
+  <div id="snowContainer" class="fixed inset-0 pointer-events-none overflow-hidden z-0"></div>
+
+  <!-- メインコンテンツ -->
+  <div class="relative z-10 max-w-md mx-auto flex flex-col items-center">
+
+    <!-- トップバー -->
+    <div class="w-full flex items-center justify-between mb-2">
+      <h1 class="text-lg sm:text-xl font-black tracking-tight flex items-center gap-1.5">
+        <span>🎄</span>
+        <span>サンタのお宝探索レーダー</span>
+      </h1>
+      <button id="soundToggleBtn" onclick="toggleSound()" class="px-3 py-1.5 rounded-full text-xs font-black bg-white/15 hover:bg-white/25 border border-white/25 backdrop-blur transition flex items-center gap-1 cursor-pointer">
+        <span id="soundIcon">🔊</span>
+        <span id="soundLabel">音ON</span>
+      </button>
+    </div>
+
+    <!-- プレイヤー名バッジ（子供専用モード時は名前を表示） -->
+    <div id="playerBadge" class="inline-flex items-center gap-1.5 px-5 py-1.5 rounded-full bg-gradient-to-r from-red-600 to-rose-600 text-white font-black text-sm sm:text-base shadow-lg shadow-red-900/40 border border-white/25 mb-3">
+      <span>🎅</span>
+      <span id="playerBadgeText">みんなで探索モード</span>
+    </div>
+
+    <!-- レーダー本体カード -->
+    <div id="radarBox" class="w-full rounded-3xl p-5 bg-slate-900/75 backdrop-blur-xl border-2 border-sky-400/30 shadow-2xl transition-all duration-300">
+      
+      <!-- 指示メッセージ -->
+      <div id="status" class="min-h-[3.4rem] flex flex-col items-center justify-center text-center font-black text-sm sm:text-base leading-snug mb-2">
+        <span>下の「レーダー起動！」をおして<br>プレゼントをさがそう！</span>
+      </div>
+
+      <!-- 円形レーダー＆電子コンパス -->
+      <div id="compassWrap" class="relative w-52 h-52 sm:w-56 sm:h-56 mx-auto my-2 rounded-full border-4 border-emerald-400 bg-slate-950/90 flex items-center justify-center shadow-[0_0_24px_rgba(52,211,153,0.28)] transition-all duration-300">
+        <!-- 同心円リング -->
+        <div class="absolute inset-6 rounded-full border border-dashed border-white/20 pointer-events-none"></div>
+        <div class="absolute inset-14 rounded-full border border-dashed border-white/15 pointer-events-none"></div>
+        <!-- 十字ガイド -->
+        <div class="absolute inset-x-0 h-[1px] bg-white/10 pointer-events-none"></div>
+        <div class="absolute inset-y-0 w-[1px] bg-white/10 pointer-events-none"></div>
+
+        <!-- レーダー波紋 -->
+        <div id="pulse1" class="radar-ring text-emerald-400 hidden"></div>
+        <div id="pulse2" class="radar-ring delay-1 text-emerald-400 hidden"></div>
+
+        <!-- 正面マーカー -->
+        <div class="absolute -top-3 left-1/2 -translate-x-1/2 bg-white text-slate-950 text-[10px] font-black px-2.5 py-0.5 rounded-full shadow">
+          ▲ まえ
+        </div>
+
+        <!-- コンパス矢印（SVG） -->
+        <div id="arrow" class="relative w-full h-full flex items-center justify-center z-10">
+          <svg viewBox="0 0 120 120" class="w-40 h-40 drop-shadow-[0_0_12px_rgba(239,68,68,0.9)]">
+            <!-- 赤い先端 -->
+            <polygon points="60,10 85,68 60,55 35,68" fill="#ef4444" />
+            <!-- 後ろの羽 -->
+            <polygon points="60,55 76,95 60,83 44,95" fill="#cbd5e1" />
+            <!-- 中心のゴールドピン -->
+            <circle cx="60" cy="60" r="8" fill="#facc15" stroke="#0f172a" stroke-width="3" />
+          </svg>
+        </div>
+      </div>
+
+      <div id="arrowHint" class="text-xs font-black text-emerald-400 mt-1">
+        ▲ 赤い矢印のほうへすすもう！
+      </div>
+
+      <!-- 5段階LEDインジケーター -->
+      <div class="flex items-center justify-center gap-2.5 my-3" id="ledBar">
+        <div class="led w-3.5 h-3.5 rounded-full bg-slate-700 transition-all duration-100"></div>
+        <div class="led w-3.5 h-3.5 rounded-full bg-slate-700 transition-all duration-100"></div>
+        <div class="led w-3.5 h-3.5 rounded-full bg-slate-700 transition-all duration-100"></div>
+        <div class="led w-3.5 h-3.5 rounded-full bg-slate-700 transition-all duration-100"></div>
+        <div class="led w-3.5 h-3.5 rounded-full bg-slate-700 transition-all duration-100"></div>
+      </div>
+
+      <!-- 残り距離メーター -->
+      <div id="distanceBox" class="rounded-2xl bg-black/40 border border-white/15 py-2.5 px-4 text-center">
+        <div id="distanceLabel" class="text-xs font-bold opacity-80">プレゼントまで あと</div>
+        <div id="distance" class="text-4xl sm:text-5xl font-black text-emerald-400 my-0.5 font-mono tracking-tight">
+          --- m
+        </div>
+        <div id="metaInfo" class="text-[11px] opacity-70 font-mono">
+          GPS待機中（岡崎市高隆寺町付近）
+        </div>
+      </div>
+
+      <!-- 到着時に出現する「見つけた！」ボタン -->
+      <button id="foundBtn" onclick="openCelebrationModal()" class="hidden mt-4 w-full py-4 px-5 rounded-2xl bg-gradient-to-r from-red-600 via-rose-500 to-red-600 text-white font-black text-lg shadow-[0_6px_24px_rgba(239,68,68,0.65)] border-2 border-amber-300 animate-pulse-btn cursor-pointer">
+        🎁 プレゼントを見つけた！
+      </button>
+    </div>
+
+    <!-- レーダー起動ボタン -->
+    <button id="startBtn" onclick="startRadar()" class="mt-4 w-full py-4 px-6 rounded-full bg-gradient-to-r from-emerald-500 to-green-600 hover:from-emerald-400 hover:to-green-500 text-white font-black text-lg shadow-lg shadow-emerald-950/60 border border-white/25 active:scale-95 transition cursor-pointer">
+      🎄 レーダー起動！（探索スタート）
+    </button>
+
+    <!-- ========================================================= -->
+    <!-- 保護者用パネル（子供専用URLで開いた場合は自動で非表示） -->
+    <!-- ========================================================= -->
+    <section id="parentSection" class="w-full mt-8 text-left">
+      <details id="parentDetails" class="rounded-2xl bg-slate-900/85 border border-sky-400/30 p-3.5 shadow-xl">
+        <summary class="text-xs sm:text-sm font-black text-sky-300 text-center cursor-pointer list-none py-1">
+          🔧 保護者用：りお・なぎさ・みなと 隠し場所登録＆QR発行
+        </summary>
+
+        <div class="mt-3 pt-3 border-t border-white/15 space-y-4 text-xs text-slate-100">
+          <!-- 使い方ガイド -->
+          <div class="rounded-xl bg-white/5 p-3 leading-relaxed text-[11px] text-slate-300">
+            <div class="font-black text-amber-300 mb-1">📋 当日のセットアップ手順</div>
+            1. プレゼントを隠した場所に立ち、該当する子の<b>「📌 今の場所を登録」</b>をタップします。<br>
+            2. 表示された<b>QRコード</b>をその子のスマホカメラで読み取るか、<b>「🔗 URLコピー」</b>で送ってください。<br>
+            3. 子供用URLを開くと、この保護者メニューは自動的に隠れます。
+          </div>
+
+          <!-- ゴール判定距離設定 -->
+          <div class="flex items-center justify-between rounded-xl bg-white/5 px-3.5 py-2.5 border border-white/10">
+            <div>
+              <div class="font-bold">🎯 ゴール判定距離（超連打になる範囲）</div>
+              <div class="text-[10px] text-slate-400">室内や家周辺で誤差がある場合は8〜10m推奨</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <input id="goalRadiusInput" type="number" min="2" max="50" value="5" onchange="saveRadiusSetting()" class="w-16 py-1.5 px-2 rounded-lg bg-slate-950 border border-sky-400/40 text-center font-mono font-black text-sm text-amber-300" />
+              <span class="font-bold">m以内</span>
+            </div>
+          </div>
+
+          <!-- 3人分のカード生成エリア -->
+          <div id="kidsContainer" class="space-y-3"></div>
+
+          <!-- 室内テスト＆シミュレーションボックス -->
+          <div class="rounded-xl bg-black/40 border border-dashed border-sky-400/40 p-3 space-y-3">
+            <div class="font-black text-amber-300 text-center">🧪 室内テスト（音の間隔・コンパス動作確認）</div>
+            
+            <div class="grid grid-cols-5 gap-1">
+              <button onclick="simulateDistance(80)" class="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 font-bold text-[11px] cursor-pointer">80m</button>
+              <button onclick="simulateDistance(35)" class="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 font-bold text-[11px] cursor-pointer">35m</button>
+              <button onclick="simulateDistance(15)" class="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 font-bold text-[11px] cursor-pointer">15m</button>
+              <button onclick="simulateDistance(6)" class="py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/15 font-bold text-[11px] cursor-pointer">6m</button>
+              <button onclick="simulateDistance(2)" class="py-1.5 rounded-lg bg-rose-700/80 hover:bg-rose-600 border border-amber-300/50 font-black text-[11px] cursor-pointer">2m!</button>
+            </div>
+
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span>仮想距離スライダー</span>
+                <span id="simDistText" class="font-mono text-amber-300 font-bold">50 m</span>
+              </div>
+              <input id="simDistSlider" type="range" min="0" max="120" value="50" oninput="onSimSliderChange()" class="w-full accent-amber-400 cursor-pointer" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span>仮想コンパス角度</span>
+                <span id="simAngleText" class="font-mono text-cyan-300 font-bold">0°</span>
+              </div>
+              <input id="simAngleSlider" type="range" min="0" max="360" value="0" oninput="onSimSliderChange()" class="w-full accent-cyan-400 cursor-pointer" />
+            </div>
+          </div>
+        </div>
+      </details>
+    </section>
+  </div>
+
+  <!-- トースト通知（コピー完了など） -->
+  <div id="toast" class="fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full bg-slate-900/95 text-white text-xs font-bold border border-emerald-400/50 shadow-xl opacity-0 pointer-events-none transition-opacity duration-300">
+    コピーしました！
+  </div>
+
+  <!-- プレゼント発見お祝いモーダル -->
+  <div id="celebrationModal" class="fixed inset-0 z-50 hidden items-center justify-center p-4 bg-black/85 backdrop-blur-sm">
+    <div class="w-full max-w-sm rounded-3xl bg-gradient-to-b from-amber-50 to-amber-100 text-slate-900 border-4 border-amber-400 p-6 text-center shadow-2xl">
+      <div class="text-5xl mb-2 animate-bounce">🎅🎁</div>
+      <div class="inline-block px-3 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-black tracking-wider mb-2">
+        MERRY CHRISTMAS!
+      </div>
+      <h2 id="modalTitle" class="text-2xl font-black text-red-600 mb-2">
+        お宝大発見！！
+      </h2>
+      <p id="modalMessage" class="text-sm font-bold leading-relaxed text-slate-700 mb-5">
+        おめでとう！！<br>
+        サンタさんのレーダーを使いこなして<br>
+        プレゼントを見事に見つけ出したね！
+      </p>
+      <button onclick="closeCelebrationModal()" class="w-full py-3.5 rounded-2xl bg-gradient-to-r from-red-600 to-rose-600 text-white font-black text-base shadow-lg cursor-pointer active:scale-95 transition">
+        レーダーにもどる
+      </button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================
+    // 1. デフォルト設定（岡崎市高隆寺町字本郷33）＆URLパラメータ解析
+    // =========================================================
+    const DEFAULT_LAT = 34.952050;
+    const DEFAULT_LNG = 137.213150;
+    const STORAGE_KEY = 'santa_radar_3kids_v1';
+
+    const urlParams = new URLSearchParams(window.location.search);
+    const paramName = urlParams.get('name');
+    const paramLat = parseFloat(urlParams.get('lat'));
+    const paramLng = parseFloat(urlParams.get('lng'));
+    const paramRadius = parseFloat(urlParams.get('radius'));
+
+    let isChildMode = false;
+    let playerName = '';
+    let targetLat = DEFAULT_LAT;
+    let targetLng = DEFAULT_LNG;
+    let goalRadius = 5;
+
+    // 3人のデータ（初期値：りお・なぎさ・みなと）
+    let kidsData = [
+      { id: 1, name: 'りお', lat: DEFAULT_LAT, lng: DEFAULT_LNG, registered: false },
+      { id: 2, name: 'なぎさ', lat: DEFAULT_LAT, lng: DEFAULT_LNG, registered: false },
+      { id: 3, name: 'みなと', lat: DEFAULT_LAT, lng: DEFAULT_LNG, registered: false }
+    ];
+
+    // センサー＆音響状態
+    let isRadarRunning = false;
+    let isSimulation = false;
+    let watchId = null;
+    let targetBearing = 0;
+    let currentHeading = 0;
+    let lastKnownDistance = null;
+
+    let soundEnabled = true;
+    let audioCtx = null;
+    let beepTimer = null;
+    let currentIntervalMs = null;
+
+    // =========================================================
+    // 2. 初期化処理
+    // =========================================================
+    window.addEventListener('DOMContentLoaded', () => {
+      createSnowflakes();
+      loadSavedData();
+
+      // URLパラメータに座標が含まれている場合は「子供専用モード」で起動
+      if (!isNaN(paramLat) && !isNaN(paramLng)) {
+        isChildMode = true;
+        playerName = paramName || 'ぼうけんしゃ';
+        targetLat = paramLat;
+        targetLng = paramLng;
+        if (!isNaN(paramRadius) && paramRadius > 0) {
+          goalRadius = paramRadius;
+        }
+
+        // 子供専用UIに切り替え＆保護者メニューを隠す
+        document.getElementById('playerBadgeText').textContent = `${playerName} せんよう サンタレーダー`;
+        document.getElementById('parentSection').style.display = 'none';
+        document.getElementById('metaInfo').textContent = `${playerName}のプレゼントを捜索待機中`;
+      } else {
+        renderKidsCards();
+      }
+    });
+
+    function createSnowflakes() {
+      const container = document.getElementById('snowContainer');
+      const chars = ['❄', '❅', '❆', '•'];
+      for (let i = 0; i < 22; i++) {
+        const div = document.createElement('div');
+        div.className = 'snowflake';
+        div.textContent = chars[i % chars.length];
+        div.style.left = Math.random() * 100 + 'vw';
+        div.style.fontSize = (Math.random() * 11 + 10) + 'px';
+        div.style.animationDuration = (Math.random() * 7 + 6) + 's';
+        div.style.animationDelay = (Math.random() * 5) + 's';
+        container.appendChild(div);
+      }
+    }
+
+    function loadSavedData() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed.kids) && parsed.kids.length === 3) {
+            kidsData = parsed.kids;
+          }
+          if (parsed.radius && !isChildMode) {
+            goalRadius = Number(parsed.radius);
+            const rInput = document.getElementById('goalRadiusInput');
+            if (rInput) rInput.value = goalRadius;
+          }
+        }
+      } catch (e) {
+        console.warn('Storage load skipped:', e);
+      }
+    }
+
+    function saveData() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          kids: kidsData,
+          radius: goalRadius
+        }));
+      } catch (e) {}
+    }
+
+    function saveRadiusSetting() {
+      const val = parseFloat(document.getElementById('goalRadiusInput').value);
+      if (!isNaN(val) && val >= 1) {
+        goalRadius = val;
+        saveData();
+        renderKidsCards();
+        if (lastKnownDistance !== null) {
+          updateRadarDisplay(lastKnownDistance, 5, Math.round(targetBearing));
+        }
+      }
+    }
+
+    // =========================================================
+    // 3. Web Audio API 探知音（近づくほど間隔が短くなる）
+    // =========================================================
+    function ensureAudioContext() {
+      if (!audioCtx) {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (AudioCtx) audioCtx = new AudioCtx();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function toggleSound() {
+      soundEnabled = !soundEnabled;
+      document.getElementById('soundIcon').textContent = soundEnabled ? '🔊' : '🔇';
+      document.getElementById('soundLabel').textContent = soundEnabled ? '音ON' : '音OFF';
+      if (soundEnabled) {
+        ensureAudioContext();
+        playBeep(980, 0.06);
+      }
+    }
+
+    function playBeep(freq = 980, duration = 0.055) {
+      if (!soundEnabled || !audioCtx) return;
+      try {
+        const now = audioCtx.currentTime;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now);
+
+        gain.gain.setValueAtTime(0.2, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + duration);
+      } catch (e) {}
+    }
+
+    function updateBeepLoop(distance) {
+      if (!isRadarRunning) return;
+
+      let intervalMs = 1800;
+      let freq = 850;
+      let dur = 0.06;
+
+      if (distance <= goalRadius) {
+        // ゴール判定範囲内：超高速連打「ピピピピピッ！！」
+        intervalMs = 90;
+        freq = 1320;
+        dur = 0.04;
+      } else if (distance <= 8) {
+        // 8m以内：220ms間隔
+        intervalMs = 220;
+        freq = 1175;
+        dur = 0.05;
+      } else if (distance <= 20) {
+        // 20m以内：500ms間隔
+        intervalMs = 500;
+        freq = 1046;
+        dur = 0.055;
+      } else if (distance <= 50) {
+        // 50m以内：1000ms間隔
+        intervalMs = 1000;
+        freq = 932;
+        dur = 0.06;
+      } else {
+        // 50m超：1800ms間隔
+        intervalMs = 1800;
+        freq = 830;
+        dur = 0.065;
+      }
+
+      if (currentIntervalMs !== intervalMs) {
+        currentIntervalMs = intervalMs;
+        if (beepTimer) clearInterval(beepTimer);
+
+        playBeep(freq, dur);
+        beepTimer = setInterval(() => {
+          playBeep(freq, dur);
+        }, intervalMs);
+      }
+    }
+
+    function playClearFanfare() {
+      if (!soundEnabled) return;
+      ensureAudioContext();
+      const notes = [
+        { f: 523.25, d: 0.12, t: 0 },
+        { f: 659.25, d: 0.12, t: 130 },
+        { f: 783.99, d: 0.12, t: 260 },
+        { f: 1046.50, d: 0.45, t: 390 }
+      ];
+      notes.forEach(n => setTimeout(() => playBeep(n.f, n.d), n.t));
+    }
+
+    // =========================================================
+    // 4. 実機GPS＆電子コンパス起動
+    // =========================================================
+    async function startRadar() {
+      ensureAudioContext();
+      playBeep(1046.5, 0.08);
+
+      if (!navigator.geolocation) {
+        document.getElementById('status').innerHTML = "お使いのブラウザはGPSに対応していません。";
+        return;
+      }
+
+      isSimulation = false;
+      isRadarRunning = true;
+
+      // iPhone Safari用コンパス許可リクエスト
+      if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await DeviceOrientationEvent.requestPermission();
+          if (perm === 'granted') {
+            window.addEventListener('deviceorientation', onOrientationChange);
+          }
+        } catch (err) {
+          console.warn('Compass permission error:', err);
+        }
+      } else {
+        window.addEventListener('deviceorientationabsolute', onOrientationChange, true);
+        window.addEventListener('deviceorientation', onOrientationChange, true);
+      }
+
+      const startBtn = document.getElementById('startBtn');
+      startBtn.disabled = true;
+      startBtn.textContent = "📡 サンタレーダー探索中...";
+      startBtn.classList.remove('from-emerald-500', 'to-green-600');
+      startBtn.classList.add('bg-slate-800', 'text-slate-400');
+
+      document.getElementById('pulse1').classList.remove('hidden');
+      document.getElementById('pulse2').classList.remove('hidden');
+      document.getElementById('status').innerHTML = "GPSとコンパスを受信中...<br><span class='text-xs font-normal opacity-80'>スマホをたいらに持ってすすもう！</span>";
+
+      if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+
+      watchId = navigator.geolocation.watchPosition(
+        onGpsUpdate,
+        onGpsError,
+        {
+          enableHighAccuracy: true,
+          maximumAge: 0,
+          timeout: 15000
+        }
+      );
+    }
+
+    function onOrientationChange(event) {
+      if (isSimulation) return;
+      let heading = null;
+      if (event.webkitCompassHeading !== undefined && event.webkitCompassHeading !== null) {
+        heading = event.webkitCompassHeading;
+      } else if (event.alpha !== null) {
+        heading = 360 - event.alpha;
+      }
+      if (heading !== null) {
+        currentHeading = heading;
+        const deg = (targetBearing - currentHeading + 360) % 360;
+        document.getElementById('arrow').style.transform = `rotate(${deg}deg)`;
+      }
+    }
+
+    function onGpsUpdate(pos) {
+      if (isSimulation) return;
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      const acc = Math.round(pos.coords.accuracy);
+
+      const dist = Math.round(calcDistance(lat, lng, targetLat, targetLng));
+      targetBearing = calcBearing(lat, lng, targetLat, targetLng);
+
+      const deg = (targetBearing - currentHeading + 360) % 360;
+      document.getElementById('arrow').style.transform = `rotate(${deg}deg)`;
+
+      updateRadarDisplay(dist, acc, Math.round(targetBearing));
+    }
+
+    function onGpsError() {
+      if (isSimulation) return;
+      document.getElementById('status').innerHTML = "<span class='text-amber-300 text-xs'>⚠️ GPS電波をさがしています...<br>少し場所をうごいてみてね！</span>";
+    }
+
+    // =========================================================
+    // 5. レーダー表示・LED・ステージ更新
+    // =========================================================
+    function updateRadarDisplay(dist, accuracy, bearingDeg) {
+      lastKnownDistance = dist;
+
+      const body = document.body;
+      const statusEl = document.getElementById('status');
+      const distEl = document.getElementById('distance');
+      const metaEl = document.getElementById('metaInfo');
+      const compassWrap = document.getElementById('compassWrap');
+      const radarBox = document.getElementById('radarBox');
+      const foundBtn = document.getElementById('foundBtn');
+      const arrowHint = document.getElementById('arrowHint');
+      const distLabel = document.getElementById('distanceLabel');
+
+      distEl.textContent = `${dist.toLocaleString()} m`;
+      metaEl.textContent = `GPS誤差: 約${accuracy}m / 目的方位: ${bearingDeg}°`;
+
+      // 探知音の更新
+      updateBeepLoop(dist);
+
+      // 5段階LEDの点灯数と色
+      let litCount = 1;
+      let ledColorClass = 'bg-emerald-400 shadow-[0_0_10px_#34d399]';
+      if (dist <= goalRadius) {
+        litCount = 5;
+        ledColorClass = 'bg-red-500 shadow-[0_0_12px_#ef4444]';
+      } else if (dist <= 8) {
+        litCount = 4;
+        ledColorClass = 'bg-red-500 shadow-[0_0_12px_#ef4444]';
+      } else if (dist <= 20) {
+        litCount = 3;
+        ledColorClass = 'bg-amber-400 shadow-[0_0_10px_#fbbf24]';
+      } else if (dist <= 50) {
+        litCount = 2;
+        ledColorClass = 'bg-emerald-400 shadow-[0_0_10px_#34d399]';
+      }
+
+      const leds = document.querySelectorAll('#ledBar .led');
+      leds.forEach((led, idx) => {
+        led.className = 'led w-3.5 h-3.5 rounded-full transition-all duration-100';
+        if (idx < litCount) {
+          led.classList.add(...ledColorClass.split(' '));
+        } else {
+          led.classList.add('bg-slate-700');
+        }
+      });
+
+      // 距離ステージ別の見た目変更
+      if (dist <= goalRadius) {
+        body.className = 'stage-arrived';
+        radarBox.className = 'w-full rounded-3xl p-5 bg-amber-50/95 text-slate-900 border-4 border-amber-500 shadow-2xl transition-all duration-300';
+        compassWrap.style.borderColor = '#ef4444';
+        distEl.className = 'text-4xl sm:text-5xl font-black text-red-600 my-0.5 font-mono tracking-tight';
+        distLabel.className = 'text-xs font-bold text-slate-600';
+        metaEl.className = 'text-[11px] text-slate-600 font-mono';
+        arrowHint.className = 'text-xs font-black text-red-600 mt-1';
+        statusEl.innerHTML = "🎉 <b>プレゼントの すぐちかくだ！</b><br>まわりをよくさがしてみよう！";
+        foundBtn.classList.remove('hidden');
+      } else if (dist <= 8) {
+        body.className = 'stage-hot';
+        radarBox.className = 'w-full rounded-3xl p-5 bg-slate-900/80 backdrop-blur-xl border-2 border-red-500 shadow-2xl transition-all duration-300';
+        compassWrap.style.borderColor = '#ef4444';
+        distEl.className = 'text-4xl sm:text-5xl font-black text-rose-400 my-0.5 font-mono tracking-tight';
+        distLabel.className = 'text-xs font-bold opacity-80';
+        metaEl.className = 'text-[11px] opacity-70 font-mono';
+        arrowHint.className = 'text-xs font-black text-rose-300 mt-1';
+        statusEl.innerHTML = "🔥 <b>めちゃくちゃ近いぞ！！</b><br>ピピピピッ！すぐ目の前だ！";
+        foundBtn.classList.add('hidden');
+      } else if (dist <= 20) {
+        body.className = 'stage-warm';
+        radarBox.className = 'w-full rounded-3xl p-5 bg-slate-900/75 backdrop-blur-xl border-2 border-amber-400/60 shadow-2xl transition-all duration-300';
+        compassWrap.style.borderColor = '#f59e0b';
+        distEl.className = 'text-4xl sm:text-5xl font-black text-amber-300 my-0.5 font-mono tracking-tight';
+        distLabel.className = 'text-xs font-bold opacity-80';
+        metaEl.className = 'text-[11px] opacity-70 font-mono';
+        arrowHint.className = 'text-xs font-black text-amber-300 mt-1';
+        statusEl.innerHTML = "✨ <b>かなり近づいてきたよ！</b><br>赤い矢印のほうへすすもう！";
+        foundBtn.classList.add('hidden');
+      } else {
+        body.className = '';
+        radarBox.className = 'w-full rounded-3xl p-5 bg-slate-900/75 backdrop-blur-xl border-2 border-sky-400/30 shadow-2xl transition-all duration-300';
+        compassWrap.style.borderColor = '#34d399';
+        distEl.className = 'text-4xl sm:text-5xl font-black text-emerald-400 my-0.5 font-mono tracking-tight';
+        distLabel.className = 'text-xs font-bold opacity-80';
+        metaEl.className = 'text-[11px] opacity-70 font-mono';
+        arrowHint.className = 'text-xs font-black text-emerald-400 mt-1';
+        statusEl.innerHTML = "📡 <b>プレゼントの電波を受信中！</b><br>赤い矢印のほうへすすもう！";
+        foundBtn.classList.add('hidden');
+      }
+    }
+
+    // =========================================================
+    // 6. 保護者用パネル：3人分の登録＆QRコード発行
+    // =========================================================
+    function buildChildShareUrl(kid) {
+      const baseUrl = window.location.href.split('?')[0];
+      const params = new URLSearchParams({
+        name: kid.name.trim() || `こども${kid.id}`,
+        lat: kid.lat.toFixed(6),
+        lng: kid.lng.toFixed(6),
+        radius: goalRadius
+      });
+      return `${baseUrl}?${params.toString()}`;
+    }
+
+    function renderKidsCards() {
+      const container = document.getElementById('kidsContainer');
+      if (!container) return;
+
+      const badges = ['①', '②', '③'];
+      container.innerHTML = kidsData.map((kid, index) => {
+        const shareUrl = buildChildShareUrl(kid);
+        const qrApiUrl = `https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(shareUrl)}`;
+        const statusBadge = kid.registered
+          ? `<span class="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 text-[10px] font-black">✅ 登録済み</span>`
+          : `<span class="px-2 py-0.5 rounded-full bg-slate-700 text-slate-300 text-[10px] font-bold">初期座標（岡崎市）</span>`;
+
+        return `
+          <div class="rounded-2xl bg-slate-800/90 border border-sky-400/30 p-3.5 space-y-2.5">
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 flex-1">
+                <span class="px-2 py-0.5 rounded-full bg-red-600 text-white font-black text-xs">${badges[index]}</span>
+                <input
+                  type="text"
+                  value="${escapeHtml(kid.name)}"
+                  onchange="updateKidName(${index}, this.value)"
+                  class="w-full max-w-[140px] py-1 px-2.5 rounded-lg bg-slate-950 border border-white/20 text-white font-black text-sm"
+                />
+              </div>
+              ${statusBadge}
+            </div>
+
+            <div class="text-[11px] font-mono text-sky-200/80 bg-black/30 rounded-lg px-2.5 py-1.5">
+              緯度: ${kid.lat.toFixed(6)} / 経度: ${kid.lng.toFixed(6)}
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5">
+              <button onclick="registerCurrentLocation(${index})" class="py-2 px-1.5 rounded-xl bg-sky-600 hover:bg-sky-500 text-white font-black text-[11px] cursor-pointer transition">
+                📌 今の場所を登録
+              </button>
+              <button onclick="copyChildUrl(${index})" class="py-2 px-1.5 rounded-xl bg-teal-600 hover:bg-teal-500 text-white font-black text-[11px] cursor-pointer transition">
+                🔗 URLコピー
+              </button>
+              <button onclick="previewChildMode(${index})" class="py-2 px-1.5 rounded-xl bg-purple-600 hover:bg-purple-500 text-white font-black text-[11px] cursor-pointer transition">
+                ▶ この子の画面
+              </button>
+            </div>
+
+            <div class="pt-2 border-t border-dashed border-white/15 flex flex-col items-center">
+              <div class="bg-white p-2 rounded-xl shadow">
+                <img src="${qrApiUrl}" alt="${escapeHtml(kid.name)}のQRコード" class="w-36 h-36 block" />
+              </div>
+              <div class="text-[11px] font-black text-amber-300 mt-1.5">
+                📱 ${escapeHtml(kid.name)} のスマホカメラで読み取り
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateKidName(index, newName) {
+      kidsData[index].name = newName.trim() || `こども${index + 1}`;
+      saveData();
+      renderKidsCards();
+    }
+
+    function registerCurrentLocation(index) {
+      ensureAudioContext();
+      if (!navigator.geolocation) {
+        showToast('⚠️ この端末ではGPSが利用できません');
+        return;
+      }
+
+      showToast(`📡 ${kidsData[index].name} の隠し場所を取得中...`);
+
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          kidsData[index].lat = pos.coords.latitude;
+          kidsData[index].lng = pos.coords.longitude;
+          kidsData[index].registered = true;
+          saveData();
+          renderKidsCards();
+          playBeep(1046.5, 0.12);
+          showToast(`✅ ${kidsData[index].name} の隠し場所を登録しました！`);
+        },
+        () => {
+          showToast('⚠️ GPSの取得に失敗しました。少し場所を変えてお試しください');
+        },
+        { enableHighAccuracy: true, timeout: 12000 }
+      );
+    }
+
+    function copyChildUrl(index) {
+      const url = buildChildShareUrl(kidsData[index]);
+      const tempInput = document.createElement('input');
+      tempInput.value = url;
+      document.body.appendChild(tempInput);
+      tempInput.select();
+      document.execCommand('copy');
+      document.body.removeChild(tempInput);
+      showToast(`🔗 ${kidsData[index].name} 専用URLをコピーしました！`);
+    }
+
+    function previewChildMode(index) {
+      const kid = kidsData[index];
+      isChildMode = true;
+      playerName = kid.name;
+      targetLat = kid.lat;
+      targetLng = kid.lng;
+
+      document.getElementById('playerBadgeText').textContent = `${playerName} せんよう サンタレーダー`;
+      document.getElementById('parentSection').style.display = 'none';
+      document.getElementById('metaInfo').textContent = `${playerName}のプレゼントを捜索待機中`;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      showToast(`🎄 ${playerName} の専用画面に切り替えました`);
+    }
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      toast.textContent = msg;
+      toast.classList.remove('opacity-0');
+      toast.classList.add('opacity-100');
+      setTimeout(() => {
+        toast.classList.remove('opacity-100');
+        toast.classList.add('opacity-0');
+      }, 2600);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    // =========================================================
+    // 7. 室内シミュレーションテスト
+    // =========================================================
+    function simulateDistance(dist) {
+      ensureAudioContext();
+      isSimulation = true;
+      isRadarRunning = true;
+
+      document.getElementById('pulse1').classList.remove('hidden');
+      document.getElementById('pulse2').classList.remove('hidden');
+
+      const slider = document.getElementById('simDistSlider');
+      slider.value = dist;
+      document.getElementById('simDistText').textContent = `${dist} m`;
+
+      const angle = parseInt(document.getElementById('simAngleSlider').value, 10);
+      document.getElementById('arrow').style.transform = `rotate(${angle}deg)`;
+
+      updateRadarDisplay(dist, 4, angle);
+    }
+
+    function onSimSliderChange() {
+      ensureAudioContext();
+      isSimulation = true;
+      isRadarRunning = true;
+
+      document.getElementById('pulse1').classList.remove('hidden');
+      document.getElementById('pulse2').classList.remove('hidden');
+
+      const dist = parseInt(document.getElementById('simDistSlider').value, 10);
+      const angle = parseInt(document.getElementById('simAngleSlider').value, 10);
+
+      document.getElementById('simDistText').textContent = `${dist} m`;
+      document.getElementById('simAngleText').textContent = `${angle}°`;
+      document.getElementById('arrow').style.transform = `rotate(${angle}deg)`;
+
+      updateRadarDisplay(dist, 4, angle);
+    }
+
+    // =========================================================
+    // 8. お祝いモーダル＆紙吹雪
+    // =========================================================
+    function openCelebrationModal() {
+      ensureAudioContext();
+      if (beepTimer) {
+        clearInterval(beepTimer);
+        beepTimer = null;
+        currentIntervalMs = null;
+      }
+      playClearFanfare();
+      if (navigator.vibrate) navigator.vibrate([150, 80, 150, 80, 350]);
+
+      const titleName = isChildMode ? `${playerName}、` : '';
+      document.getElementById('modalTitle').textContent = `${titleName}お宝大発見！！`;
+
+      const modal = document.getElementById('celebrationModal');
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+      spawnConfetti();
+    }
+
+    function closeCelebrationModal() {
+      const modal = document.getElementById('celebrationModal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    function spawnConfetti() {
+      const colors = ['#ef4444', '#22c55e', '#facc15', '#ffffff', '#38bdf8'];
+      for (let i = 0; i < 45; i++) {
+        const piece = document.createElement('div');
+        piece.className = 'confetti-piece';
+        piece.style.left = Math.random() * 100 + 'vw';
+        piece.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+        piece.style.animationDuration = (Math.random() * 2 + 2) + 's';
+        piece.style.animationDelay = (Math.random() * 0.4) + 's';
+        piece.style.borderRadius = Math.random() > 0.5 ? '50%' : '2px';
+        document.body.appendChild(piece);
+        setTimeout(() => piece.remove(), 4500);
+      }
+    }
+
+    // =========================================================
+    // 9. 測地計算（ヒュベニ／ハバーサインの公式＆方位角）
+    // =========================================================
+    function calcDistance(lat1, lon1, lat2, lon2) {
+      const R = 6371000;
+      const toRad = d => d * Math.PI / 180;
+      const dLat = toRad(lat2 - lat1);
+      const dLon = toRad(lon2 - lon1);
+      const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+      return R * c;
+    }
+
+    function calcBearing(lat1, lon1, lat2, lon2) {
+      const toRad = d => d * Math.PI / 180;
+      const toDeg = r => r * 180 / Math.PI;
+      const φ1 = toRad(lat1);
+      const φ2 = toRad(lat2);
+      const Δλ = toRad(lon2 - lon1);
+
+      const y = Math.sin(Δλ) * Math.cos(φ2);
+      const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+      const θ = Math.atan2(y, x);
+      return (toDeg(θ) + 360) % 360;
+    }
+  </script>
+</body>
+</html>
